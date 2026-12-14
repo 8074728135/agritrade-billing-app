@@ -1,0 +1,363 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaxMode {
+  REGULAR
+  COMPOSITION
+  UNREGISTERED
+}
+
+enum Language {
+  en
+  ta
+  te
+  hi
+}
+
+enum ProductUnit {
+  KG
+  G
+  LITRE
+  PIECE
+  DOZEN
+  PACK
+}
+
+enum BaseUnit {
+  G
+  ML
+  PIECE
+}
+
+enum PriceSource {
+  MANUAL
+  IMPORT
+}
+
+enum DocumentType {
+  TAX_INVOICE
+  BILL_OF_SUPPLY
+}
+
+enum PaymentStatus {
+  PAID
+  UNPAID
+  PARTIAL
+  CANCELLED
+}
+
+enum UpiClaimStatus {
+  NONE
+  PENDING_OWNER_CONFIRMATION
+  CONFIRMED
+  REJECTED
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  CREDIT
+}
+
+enum StockMovementReason {
+  PURCHASE
+  SALE
+  WASTAGE
+  ADJUSTMENT
+  CANCELLATION_REVERSAL
+}
+
+model Seller {
+  id                  String   @id @default(cuid())
+  username            String?  @unique
+  businessName        String
+  ownerName           String
+  phone               String   @unique
+  email               String?  @unique
+  passwordHash        String?
+  gstin               String?
+  stateCode           String   @db.VarChar(2)
+  address             String
+  upiId               String
+  bankDetails         String?
+  preferredLanguage   Language @default(en)
+  taxMode             TaxMode  @default(REGULAR)
+  invoicePrefix       String   @default("AT") @db.VarChar(4)
+  roundOffEnabled     Boolean  @default(true)
+  onboardingCompleted Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  customers       Customer[]
+  products        Product[]
+  dailyPrices     DailyPrice[]
+  invoices        Invoice[]
+  invoiceCounters InvoiceCounter[]
+  stockMovements  StockMovement[]
+  externalPrices  ExternalPrice[]
+  productMatches  ProductMatch[]
+  payments        CustomerPayment[]
+  storeEvents     StoreEvent[]
+
+  @@index([phone])
+  @@index([email])
+}
+
+model OtpChallenge {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  consumed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model Customer {
+  id                String   @id @default(cuid())
+  sellerId          String
+  name              String
+  phone             String
+  email             String?
+  passwordHash      String?
+  gstin             String?
+  stateCode         String   @db.VarChar(2)
+  address           String   @default("")
+  preferredLanguage Language @default(en)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  seller   Seller            @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+  payments CustomerPayment[]
+
+  @@unique([sellerId, phone])
+  @@index([sellerId, name])
+  @@index([sellerId, phone])
+  @@index([email])
+}
+
+model Product {
+  id                    String      @id @default(cuid())
+  sellerId              String
+  sku                   String
+  nameEn                String
+  nameTa                String
+  nameTe                String
+  nameHi                String
+  category              String
+  unit                  ProductUnit
+  baseUnit              BaseUnit
+  hsnCode               String
+  gstRateBps            Int         @default(0)
+  isLoose               Boolean     @default(true)
+  lowStockThresholdBase Int         @default(5000)
+  isActive              Boolean     @default(true)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  seller         Seller          @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  dailyPrices    DailyPrice[]
+  invoiceItems   InvoiceItem[]
+  stockMovements StockMovement[]
+  externalPrices ExternalPrice[]
+  productMatches ProductMatch[]
+
+  @@unique([sellerId, sku])
+  @@index([sellerId, isActive, category])
+}
+
+model DailyPrice {
+  id                String      @id @default(cuid())
+  sellerId          String
+  productId         String
+  date              DateTime    @db.Date
+  sellingPricePaise Int
+  source            PriceSource @default(MANUAL)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  seller  Seller  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, date])
+  @@index([sellerId, date])
+}
+
+model InvoiceCounter {
+  id            String   @id @default(cuid())
+  sellerId      String
+  financialYear String   @db.VarChar(5)
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@unique([sellerId, financialYear])
+}
+
+model Invoice {
+  id                 String        @id @default(cuid())
+  sellerId           String
+  customerId         String?
+  invoiceNumber      String        @db.VarChar(16)
+  financialYear      String        @db.VarChar(5)
+  documentType       DocumentType
+  placeOfSupplyState String        @db.VarChar(2)
+  subtotalPaise      Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  roundOffPaise      Int           @default(0)
+  grandTotalPaise    Int
+  paymentStatus      PaymentStatus  @default(PAID)
+  upiClaimStatus     UpiClaimStatus @default(NONE)
+  customerUpiId      String?
+  upiApp             String?
+  upiReference       String?
+  paymentClaimedAt   DateTime?
+  cancellationReason String?
+  cancelledAt        DateTime?
+  offlineClientId    String?
+  notes              String?
+  issuedAt           DateTime      @default(now())
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  seller   Seller            @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  customer Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items    InvoiceItem[]
+  payments CustomerPayment[]
+
+  @@unique([sellerId, financialYear, invoiceNumber])
+  @@unique([sellerId, offlineClientId])
+  @@index([sellerId, issuedAt])
+  @@index([sellerId, invoiceNumber])
+  @@index([sellerId, paymentStatus])
+}
+
+model InvoiceItem {
+  id                  String      @id @default(cuid())
+  invoiceId           String
+  productId           String
+  nameSnapshot        String
+  unitSnapshot        ProductUnit
+  pricePaiseSnapshot  Int
+  hsnSnapshot         String
+  gstRateBpsSnapshot  Int
+  quantityThousandths Int
+  baseUnits           Int
+  taxableValuePaise   Int
+  cgstPaise           Int
+  sgstPaise           Int
+  igstPaise           Int
+  lineTotalPaise      Int
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@index([productId])
+}
+
+model CustomerPayment {
+  id          String        @id @default(cuid())
+  sellerId    String
+  customerId  String
+  invoiceId   String?
+  amountPaise Int
+  method      PaymentMethod
+  reference   String?
+  paidAt      DateTime      @default(now())
+  createdAt   DateTime      @default(now())
+
+  seller   Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([sellerId, customerId])
+  @@index([sellerId, paidAt])
+}
+
+model StockMovement {
+  id              String              @id @default(cuid())
+  sellerId        String
+  productId       String
+  changeBaseUnits Int
+  reason          StockMovementReason
+  reference       String?
+  createdAt       DateTime            @default(now())
+
+  seller  Seller  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([sellerId, productId, createdAt])
+}
+
+model ExternalPrice {
+  id                    String      @id @default(cuid())
+  sellerId              String
+  productId             String
+  marketplaceName       String
+  listingTitle          String
+  packSizeLabel         String
+  packSizeThousandths   Int
+  unit                  ProductUnit
+  packBaseUnits         Int
+  pricePaise            Int
+  pricePerBaseUnitPaise Int
+  isBrandedPack         Boolean     @default(true)
+  inStock               Boolean     @default(true)
+  link                  String
+  source                String
+  fetchedAt             DateTime
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  seller  Seller  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([sellerId, productId])
+  @@index([sellerId, fetchedAt])
+}
+
+model ProductMatch {
+  id                String   @id @default(cuid())
+  sellerId          String
+  productId         String
+  marketplaceName   String
+  listingId         String
+  listingTitle      String
+  matchConfidence   Int
+  confirmedBySeller Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  seller  Seller  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([sellerId, productId, marketplaceName, listingId])
+  @@index([sellerId, productId])
+}
+
+model StoreEvent {
+  id            String   @id @default(cuid())
+  sellerId      String
+  customerId    String?
+  type          String
+  invoiceNumber String?
+  message       String?
+  createdAt     DateTime @default(now())
+
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@index([sellerId, createdAt])
+}
