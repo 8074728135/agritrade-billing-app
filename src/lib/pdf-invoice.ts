@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
+import { buildUpiPaymentUri } from "./upi-and-media";
 import { formatPaise, paiseToIndianWords } from "./money";
 import { formatQuantity, unitLabel, type UnitCode } from "./units";
 import { getStateName } from "./states";
@@ -79,17 +80,12 @@ function containsNonLatinScript(text: string): "ta" | "te" | "hi" | null {
 }
 
 export function buildUpiUri(upiId: string, businessName: string, grandTotalPaise: number, invoiceNumber: string): string {
-  const rupees = (Math.floor(grandTotalPaise / 100)).toString();
-  const paise = String(Math.abs(grandTotalPaise % 100)).padStart(2, "0");
-  const amountStr = `${rupees}.${paise}`;
-  const params = new URLSearchParams({
-    pa: upiId,
-    pn: businessName,
-    am: amountStr,
-    cu: "INR",
-    tn: `Invoice ${invoiceNumber}`,
+  return buildUpiPaymentUri({
+    upiId,
+    payeeName: businessName,
+    amountPaise: grandTotalPaise,
+    note: `Invoice ${invoiceNumber}`,
   });
-  return `upi://pay?${params.toString()}`;
 }
 
 export async function generateInvoicePdfBuffer(data: PdfInvoiceData): Promise<Buffer> {

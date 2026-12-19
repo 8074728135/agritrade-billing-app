@@ -7,6 +7,7 @@ import {
 } from "@/lib/units";
 import { validateGstin } from "@/lib/states";
 import { formatInvoiceNumber, getIndianFinancialYear } from "@/lib/invoice-number";
+import { buildUpiPaymentUri } from "@/lib/upi-and-media";
 
 describe("Money, Units, GSTIN & Invoice Number Formatting", () => {
   it("formats paise with rupee sign and Indian digit grouping", () => {
@@ -55,5 +56,21 @@ describe("Money, Units, GSTIN & Invoice Number Formatting", () => {
 
     const longPrefix = formatInvoiceNumber("AGRI", "26-27", 12345);
     expect(longPrefix.length).toBeLessThanOrEqual(16);
+  });
+
+  it("builds NPCI-compliant UPI URI using %20 encoding and without unsigned tr param", () => {
+    const uri = buildUpiPaymentUri({
+      upiId: "msgowrish@sbi",
+      payeeName: "Kaveri Fresh Agro Mart",
+      amountPaise: 1500,
+      note: "Order Demo",
+    });
+    expect(uri).toContain("upi://pay?");
+    expect(uri).toContain("pa=msgowrish%40sbi");
+    expect(uri).toContain("pn=Kaveri%20Fresh%20Agro%20Mart");
+    expect(uri).toContain("am=15.00");
+    expect(uri).toContain("cu=INR");
+    expect(uri).not.toContain("+");
+    expect(uri).not.toContain("tr=");
   });
 });

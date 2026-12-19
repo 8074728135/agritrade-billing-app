@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { requireSellerSession } from "@/lib/auth";
+import { buildUpiPaymentUri } from "@/lib/upi-and-media";
 
 export const dynamic = "force-dynamic";
 
@@ -13,25 +14,22 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const amountPaiseRaw = Number.parseInt(searchParams.get("amountPaise") ?? "0", 10);
   const amountPaise = Number.isFinite(amountPaiseRaw) && amountPaiseRaw > 0 ? amountPaiseRaw : 0;
-  const note = (searchParams.get("note") ?? `In-Shop Bill - ${seller.businessName}`).slice(0, 60);
+  const note = (searchParams.get("note") ?? `Bill ${seller.businessName}`).slice(0, 35);
 
   const payeeUpiId = seller.upiId || "msgowrish@sbi";
   const rupees = Math.floor(amountPaise / 100);
   const paise = String(Math.abs(amountPaise % 100)).padStart(2, "0");
   const amountStr = `${rupees}.${paise}`;
 
-  const query = new URLSearchParams({
-    pa: payeeUpiId,
-    pn: seller.businessName,
-    ...(amountPaise > 0 ? { am: amountStr } : {}),
-    cu: "INR",
-    tn: note,
-  }).toString();
-
-  const upiUri = `upi://pay?${query}`;
+  const upiUri = buildUpiPaymentUri({
+    upiId: payeeUpiId,
+    payeeName: seller.businessName,
+    amountPaise,
+    note,
+  });
   const qrDataUrl = await QRCode.toDataURL(upiUri, {
-    width: 220,
-    margin: 1,
+    width: 240,
+    margin: 2,
     color: { dark: "#0F172A", light: "#FFFFFF" },
   });
 
@@ -40,6 +38,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       payeeUpiId,
       payeeName: seller.businessName,
+      payeePhone: seller.phone,
       amountPaise,
       amountStr,
       upiUri,

@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
 import { requireCustomerSession } from "@/lib/auth";
 import { getIstDateOnly } from "@/lib/date-ist";
+import { buildUpiPaymentUri } from "@/lib/upi-and-media";
 
 export const dynamic = "force-dynamic";
 
@@ -75,18 +76,15 @@ export async function GET() {
 
   let upiQrDataUrl: string | null = null;
   if (outstandingPaise > 0 && customer.seller.upiId) {
-    const rupees = Math.floor(outstandingPaise / 100);
-    const paise = String(Math.abs(outstandingPaise % 100)).padStart(2, "0");
-    const uri = `upi://pay?${new URLSearchParams({
-      pa: customer.seller.upiId,
-      pn: customer.seller.businessName,
-      am: `${rupees}.${paise}`,
-      cu: "INR",
-      tn: `Ledger Balance - ${customer.name}`,
-    }).toString()}`;
+    const uri = buildUpiPaymentUri({
+      upiId: customer.seller.upiId,
+      payeeName: customer.seller.businessName,
+      amountPaise: outstandingPaise,
+      note: `Ledger ${customer.name}`,
+    });
     upiQrDataUrl = await QRCode.toDataURL(uri, {
-      width: 160,
-      margin: 1,
+      width: 192,
+      margin: 2,
       color: { dark: "#0F172A", light: "#FFFFFF" },
     });
   }

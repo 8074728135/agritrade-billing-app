@@ -23,6 +23,7 @@ import {
   MapPin,
   Smartphone,
   Share2,
+  Download,
 } from "lucide-react";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import {
@@ -120,6 +121,7 @@ interface PortalPayment {
 interface UpiQrPayload {
   payeeUpiId: string;
   payeeName: string;
+  payeePhone?: string;
   amountPaise: number;
   upiUri: string;
   phonePeUri: string;
@@ -1158,9 +1160,9 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredCatalogue.length === 0 ? (
-                  <div className="sm:col-span-2 elevation-1 p-6 text-center text-[14px] text-[#475569]">
+                  <div className="sm:col-span-2 xl:col-span-3 elevation-1 p-6 text-center text-[14px] text-[#475569]">
                     {t.common.noData}
                   </div>
                 ) : (
@@ -1177,7 +1179,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                     return (
                       <div
                         key={p.id}
-                        className={`elevation-1 p-4 h-full flex flex-col justify-between gap-3 relative ${
+                        className={`elevation-1 overflow-hidden h-full flex flex-col justify-between relative ${
                           isSharedHighlight
                             ? "border-[#047857] ring-2 ring-[#047857]/35"
                             : qty > 0
@@ -1185,80 +1187,77 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                               : ""
                         }`}
                       >
-                        <div className="space-y-2.5">
-                          <div className="flex items-start gap-3">
+                        {/* Large Amazon-style Product Photo Header */}
+                        <div>
+                          <div className="relative">
                             <ProductThumbnail
                               name={getLocalizedProductName(p, lang)}
                               category={p.category}
                               imageUrl={p.imageUrl}
-                              size="lg"
+                              size="card"
                             />
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="font-semibold text-[15px] leading-5 text-[#0F172A] line-clamp-2">
-                                  {getLocalizedProductName(p, lang)}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleShareProduct(p)}
-                                  aria-label={`Share ${p.nameEn}`}
-                                  title={`Share ${p.nameEn}`}
-                                  className="min-h-[36px] min-w-[36px] px-2 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#475569] hover:text-[#047857] inline-flex items-center justify-center gap-1 text-[11px] font-semibold shrink-0"
-                                >
-                                  <Share2 className="w-3.5 h-3.5" />
-                                  <span>Share</span>
-                                </button>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[12px] text-[#475569]">{p.category}</span>
-                                <span
-                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-[8px] ${
-                                    outOfStock
-                                      ? "bg-[#FEF2F2] text-[#B91C1C]"
-                                      : lowStock
-                                        ? "bg-[#FFFBEB] text-[#92400E]"
-                                        : "bg-[#ECFDF5] text-[#047857]"
-                                  }`}
-                                >
-                                  {outOfStock
-                                    ? t.portal.outOfStock
-                                    : lowStock
-                                      ? t.portal.lowStock
-                                      : t.portal.inStock}
-                                </span>
-                                {isSharedHighlight && (
-                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#ECFDF5] text-[#047857]">
-                                    Shared Item
-                                  </span>
-                                )}
-                              </div>
-                            </div>
+                            <span
+                              className={`absolute top-2.5 left-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-[8px] shadow-xs ${
+                                outOfStock
+                                  ? "bg-[#FEF2F2] text-[#B91C1C]"
+                                  : lowStock
+                                    ? "bg-[#FFFBEB] text-[#92400E]"
+                                    : "bg-[#ECFDF5] text-[#047857]"
+                              }`}
+                            >
+                              {outOfStock
+                                ? t.portal.outOfStock
+                                : lowStock
+                                  ? t.portal.lowStock
+                                  : t.portal.inStock}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleShareProduct(p)}
+                              aria-label={`Share ${p.nameEn}`}
+                              title={`Share ${p.nameEn}`}
+                              className="absolute top-2 right-2 min-h-[36px] min-w-[36px] px-2 rounded-full border border-[#CBD5E1] bg-white/95 hover:bg-white text-[#475569] hover:text-[#047857] inline-flex items-center justify-center gap-1 text-[11px] font-semibold shadow-xs"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </button>
+
+                            {isSharedHighlight && (
+                              <span className="absolute bottom-2 left-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#047857] text-white">
+                                Shared Item
+                              </span>
+                            )}
+                            {qty > 0 && (
+                              <span className="absolute bottom-2 right-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#047857] text-white">
+                                {t.portal.inCartLabel}: {formatQuantity(qty, p.unit)} {unitLabel(p.unit)}
+                              </span>
+                            )}
                           </div>
 
                           {shareMenuOpen && (
-                            <div className="p-2.5 rounded-[4px] bg-[#F8FAFC] border border-[#CBD5E1] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                            <div className="mx-3 mt-2.5 p-2 rounded-[4px] bg-[#F8FAFC] border border-[#CBD5E1] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                               <a
                                 href={`https://wa.me/?text=${encodeURIComponent(sharePayload.text)}`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="min-h-[34px] px-2.5 rounded-[4px] bg-[#047857] text-white font-semibold inline-flex items-center gap-1"
+                                className="min-h-[32px] px-2.5 rounded-[4px] bg-[#047857] text-white font-semibold inline-flex items-center gap-1"
                               >
-                                <ExternalLink className="w-3.5 h-3.5" />
+                                <ExternalLink className="w-3 h-3" />
                                 <span>WhatsApp</span>
                               </a>
                               <button
                                 type="button"
                                 onClick={() => void handleCopyProductShareLink(p)}
-                                className="min-h-[34px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] font-medium inline-flex items-center gap-1"
+                                className="min-h-[32px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] font-medium inline-flex items-center gap-1"
                               >
                                 {copiedShareId === p.id ? (
                                   <>
-                                    <Check className="w-3.5 h-3.5 text-[#047857]" />
+                                    <Check className="w-3 h-3 text-[#047857]" />
                                     <span>Link Copied!</span>
                                   </>
                                 ) : (
                                   <>
-                                    <Copy className="w-3.5 h-3.5" />
+                                    <Copy className="w-3 h-3" />
                                     <span>Copy Link</span>
                                   </>
                                 )}
@@ -1266,20 +1265,29 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                             </div>
                           )}
 
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <div className="font-mono-num text-[18px] font-bold text-[#0F172A]">
-                              {p.sellingPricePaise !== null
-                                ? `${formatPaise(p.sellingPricePaise)} / ${unitLabel(p.unit)}`
-                                : "—"}
+                          {/* Bottom Amazon-style Product Name in Small Text + Price */}
+                          <div className="p-3 pb-1.5 space-y-1">
+                            <h3 className="text-[12px] leading-4 font-medium text-[#0F172A] line-clamp-2 min-h-[32px]">
+                              {getLocalizedProductName(p, lang)}
+                            </h3>
+                            <div className="text-[11px] text-[#64748B]">
+                              {p.category} • {unitLabel(p.unit)}
                             </div>
-                            {qty > 0 && (
-                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#ECFDF5] text-[#047857]">
-                                {t.portal.inCartLabel}: {formatQuantity(qty, p.unit)} {unitLabel(p.unit)}
-                              </span>
-                            )}
+                            <div className="font-mono-num text-[17px] font-bold text-[#0F172A] pt-0.5">
+                              {p.sellingPricePaise !== null
+                                ? `${formatPaise(p.sellingPricePaise)}`
+                                : "—"}
+                              {p.sellingPricePaise !== null && (
+                                <span className="text-[11px] font-normal text-[#475569]">
+                                  {" "}
+                                  / {unitLabel(p.unit)}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
+                        <div className="px-3 pb-3 pt-1">
                         {qty === 0 ? (
                           <button
                             type="button"
@@ -1333,6 +1341,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                             </button>
                           </div>
                         )}
+                        </div>
                       </div>
                     );
                   })
@@ -1445,12 +1454,22 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
             {/* Amount & Store Payee UPI ID + QR */}
             <div className="p-4 rounded-[4px] bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col sm:flex-row items-center gap-4">
               {upiQrInfo?.qrDataUrl && (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={upiQrInfo.qrDataUrl}
-                  alt="Store UPI QR Code"
-                  className="w-36 h-36 border border-[#CBD5E1] rounded-[4px] bg-white shrink-0"
-                />
+                <div className="flex flex-col items-center gap-2 shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={upiQrInfo.qrDataUrl}
+                    alt="Store UPI QR Code"
+                    className="w-40 h-40 border border-[#CBD5E1] rounded-[4px] bg-white"
+                  />
+                  <a
+                    href={upiQrInfo.qrDataUrl}
+                    download={`agritrade-upi-qr.png`}
+                    className="min-h-[34px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[11px] font-semibold text-[#0F172A] inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#047857]" />
+                    <span>Save QR to Scan</span>
+                  </a>
+                </div>
               )}
               <div className="space-y-2 text-center sm:text-left flex-1 min-w-0">
                 <div className="text-[12px] text-[#475569]">{t.billing.grandTotal}</div>
@@ -1473,8 +1492,16 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                     <span>{copiedUpi ? t.portal.copied : t.portal.copyUpi}</span>
                   </button>
                 </div>
+                {(upiQrInfo?.payeePhone || customer.seller.phone) && (
+                  <div className="text-[12px] text-[#475569] font-mono-num">
+                    Or pay to Mobile #: <strong className="text-[#0F172A]">{upiQrInfo?.payeePhone || customer.seller.phone}</strong>
+                  </div>
+                )}
               </div>
             </div>
+            <p className="text-[11px] leading-4 text-[#475569] bg-[#FFFBEB] border border-[#F59E0B]/25 rounded-[4px] p-2.5">
+              Personal UPI safety note: If your UPI app flags a browser-redirect link under NPCI Risk Policy, tap <strong>Save QR to Scan</strong> and scan from Gallery inside your app (or pay directly via the UPI ID / Mobile # above).
+            </p>
 
             {/* UPI App Picker: PhonePe, Google Pay, Paytm, BHIM */}
             <div className="space-y-2">

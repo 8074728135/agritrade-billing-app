@@ -22,28 +22,41 @@ export function ProductThumbnail({
   name: string;
   category: string;
   imageUrl?: string | null;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "card";
 }) {
   const [broken, setBroken] = useState(false);
 
   const dims =
-    size === "sm"
-      ? "w-10 h-10 rounded-[4px]"
-      : size === "lg"
-        ? "w-16 h-16 rounded-[6px]"
-        : "w-12 h-12 rounded-[6px]";
+    size === "card"
+      ? "w-full h-48 sm:h-52 rounded-t-[4px]"
+      : size === "sm"
+        ? "w-10 h-10 rounded-[4px]"
+        : size === "lg"
+          ? "w-16 h-16 rounded-[6px]"
+          : "w-12 h-12 rounded-[6px]";
 
-  const iconDims = size === "sm" ? "w-4 h-4" : size === "lg" ? "w-7 h-7" : "w-5 h-5";
+  const iconDims =
+    size === "card"
+      ? "w-14 h-14"
+      : size === "sm"
+        ? "w-4 h-4"
+        : size === "lg"
+          ? "w-7 h-7"
+          : "w-5 h-5";
 
   if (imageUrl && !broken) {
     return (
-      <div className={`${dims} shrink-0 overflow-hidden border border-[#E2E8F0] bg-white`}>
+      <div
+        className={`${dims} shrink-0 overflow-hidden ${
+          size === "card" ? "bg-[#F8FAFC] border-b border-[#E2E8F0]" : "border border-[#E2E8F0] bg-white"
+        }`}
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={imageUrl}
           alt={name}
           onError={() => setBroken(true)}
-          className="w-full h-full object-cover"
+          className={size === "card" ? "w-full h-full object-cover" : "w-full h-full object-cover"}
         />
       </div>
     );
@@ -52,7 +65,11 @@ export function ProductThumbnail({
   return (
     <div
       aria-hidden="true"
-      className={`${dims} shrink-0 border border-[#047857]/15 bg-[#ECFDF5] text-[#047857] flex items-center justify-center`}
+      className={`${dims} shrink-0 ${
+        size === "card"
+          ? "border-b border-[#047857]/15 bg-gradient-to-br from-[#ECFDF5] to-[#F8FAFC]"
+          : "border border-[#047857]/15 bg-[#ECFDF5]"
+      } text-[#047857] flex items-center justify-center`}
     >
       <CategoryFallbackIcon category={category} className={iconDims} />
     </div>
@@ -76,7 +93,7 @@ export function compressImageFileToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error("Unsupported or corrupted image file."));
       img.onload = () => {
-        const maxSide = 420;
+        const maxSide = 640;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const width = Math.max(1, Math.round(img.width * scale));
         const height = Math.max(1, Math.round(img.height * scale));
