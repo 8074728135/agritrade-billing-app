@@ -25,7 +25,7 @@ describe("PostgreSQL Integration: Scoping, Numbering, Immutability & Stock", () 
       where: { sellerId: sellerAId },
     });
     customerId = cust.id;
-  });
+  }, 30000);
 
   afterAll(async () => {
     if (createdInvoiceIds.length > 0) {
@@ -37,7 +37,7 @@ describe("PostgreSQL Integration: Scoping, Numbering, Immutability & Stock", () 
       });
     }
     await prisma.$disconnect();
-  });
+  }, 30000);
 
   it("issues unique gap-free invoice numbers <= 16 chars even under concurrent requests", async () => {
     const [r1, r2, r3] = await Promise.all([

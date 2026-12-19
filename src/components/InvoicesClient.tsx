@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { Search, FileText, Share2, Printer, Ban } from "lucide-react";
+import { Search, FileText, Share2, Printer, Ban, CheckCircle2, XCircle } from "lucide-react";
 import { AppShell, type SellerSummary } from "@/components/AppShell";
 import { getDictionary, type AppLanguage } from "@/i18n";
 import { formatPaise } from "@/lib/money";
@@ -36,6 +36,8 @@ export function InvoicesClient({ seller }: { seller: SellerSummary }) {
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<InvoiceRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const t = getDictionary(lang);
 
@@ -104,6 +106,34 @@ export function InvoicesClient({ seller }: { seller: SellerSummary }) {
     setCancelTarget(null);
     setCancelReason("");
     await loadInvoices();
+  }
+
+  async function handleUpiReview(inv: InvoiceRow, action: "CONFIRM" | "REJECT") {
+    setError(null);
+    setActionNotice(null);
+    setConfirmingId(inv.id);
+    try {
+      const res = await fetch(`/api/invoices/${inv.id}/confirm-upi`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || t.common.error);
+        return;
+      }
+      setActionNotice(
+        action === "CONFIRM"
+          ? `Payment confirmed for ${inv.invoiceNumber} — marked PAID.`
+          : `UPI claim rejected for ${inv.invoiceNumber}.`,
+      );
+      await loadInvoices();
+    } catch {
+      setError(t.common.error);
+    } finally {
+      setConfirmingId(null);
+    }
   }
 
   function whatsAppUrl(inv: InvoiceRow): string {
@@ -187,6 +217,12 @@ export function InvoicesClient({ seller }: { seller: SellerSummary }) {
           </div>
         )}
 
+        {actionNotice && (
+          <div role="status" className="p-3 rounded-[4px] bg-[#ECFDF5] text-[#047857] text-[13px] font-medium">
+            {actionNotice}
+          </div>
+        )}
+
         <div className="elevation-1 overflow-x-auto">
           {loading ? (
             <div className="p-6 text-center text-[#475569]">{t.common.loading}</div>
@@ -237,6 +273,11 @@ export function InvoicesClient({ seller }: { seller: SellerSummary }) {
                             {inv.upiReference ? ` • Ref: ${inv.upiReference}` : ""}
                           </div>
                         )}
+                      {inv.upiClaimStatus === "REJECTED" && inv.paymentStatus !== "PAID" && (
+                        <div className="text-[11px] text-[#B91C1C] bg-[#FEF2F2] px-2 py-0.5 rounded-[4px] inline-block mt-0.5">
+                          Previous UPI claim rejected
+                        </div>
+                      )}
                       {inv.cancellationReason && (
                         <div className="text-[11px] text-[#B91C1C]">
                           Reason: {inv.cancellationReason}
@@ -260,6 +301,34 @@ export function InvoicesClient({ seller }: { seller: SellerSummary }) {
                       {formatPaise(inv.grandTotalPaise)}
                     </td>
                     <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                      {inv.paymentStatus !== "PAID" && inv.paymentStatus !== "CANCELLED" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={confirmingId === inv.id}
+                            onClick={() => void handleUpiReview(inv, "CONFIRM")}
+                            className="min-h-[44px] px-2.5 rounded-[4px] bg-[#047857] hover:bg-[#065F46] text-white inline-flex items-center gap-1 text-[12px] font-semibold disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              {inv.upiClaimStatus === "PENDING_OWNER_CONFIRMATION"
+                                ? "Confirm Received"
+                                : "Mark Paid"}
+                            </span>
+                          </button>
+                          {inv.upiClaimStatus === "PENDING_OWNER_CONFIRMATION" && (
+                            <button
+                              type="button"
+                              disabled={confirmingId === inv.id}
+                              onClick={() => void handleUpiReview(inv, "REJECT")}
+                              className="min-h-[44px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] inline-flex items-center gap-1 text-[12px] font-medium disabled:opacity-50"
+                            >
+                              <XCircle className="w-4 h-4" />
+                              <span>Reject</span>
+                            </button>
+                          )}
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => openSignedPdf(inv.id)}

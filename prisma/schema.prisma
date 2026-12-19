@@ -154,6 +154,7 @@ model Product {
   nameTe                String
   nameHi                String
   category              String
+  imageUrl              String?
   unit                  ProductUnit
   baseUnit              BaseUnit
   hsnCode               String

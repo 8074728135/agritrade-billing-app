@@ -34,9 +34,11 @@ export async function refreshExternalPricesForSeller(
   error?: string;
   rateLimited?: boolean;
 }> {
+  const mode = process.env.PRICE_PROVIDER_MODE || "licensed_catalog";
+  const cooldownMs = mode === "partner_api" ? REFRESH_COOLDOWN_MS : 0;
   const now = Date.now();
   const lastRefresh = refreshCooldownBySeller.get(sellerId) ?? 0;
-  if (!bypassRateLimit && now - lastRefresh < REFRESH_COOLDOWN_MS) {
+  if (!bypassRateLimit && cooldownMs > 0 && now - lastRefresh < cooldownMs) {
     return {
       ok: false,
       refreshedCount: 0,
@@ -57,11 +59,40 @@ export async function refreshExternalPricesForSeller(
   try {
     const products = await prisma.product.findMany({
       where: { sellerId, isActive: true },
-      select: { id: true, sku: true, nameEn: true, unit: true, isLoose: true },
+      select: {
+        id: true,
+        sku: true,
+        nameEn: true,
+        category: true,
+        unit: true,
+        isLoose: true,
+        dailyPrices: {
+          orderBy: { date: "desc" },
+          take: 1,
+          select: { sellingPricePaise: true },
+        },
+      },
+    });
+
+    const activeIds = products.map((p) => p.id);
+    // Keep external comparisons strictly limited to active products on this website
+    await prisma.externalPrice.deleteMany({
+      where: {
+        sellerId,
+        ...(activeIds.length > 0 ? { productId: { notIn: activeIds } } : {}),
+      },
     });
 
     const rawByProduct = await provider.fetchListingsForProducts(
-      products.map((p) => ({ ...p, unit: p.unit as UnitCode })),
+      products.map((p) => ({
+        id: p.id,
+        sku: p.sku,
+        nameEn: p.nameEn,
+        category: p.category,
+        unit: p.unit as UnitCode,
+        isLoose: p.isLoose,
+        todayPricePaise: p.dailyPrices[0]?.sellingPricePaise ?? null,
+      })),
     );
 
     let count = 0;

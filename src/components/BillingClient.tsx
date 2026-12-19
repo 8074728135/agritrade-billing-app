@@ -14,8 +14,12 @@ import {
   Share2,
   UserPlus,
   Trash2,
+  QrCode,
+  CheckCircle2,
+  X,
 } from "lucide-react";
 import { AppShell, type SellerSummary } from "@/components/AppShell";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { getDictionary, getLocalizedProductName, interpolate, type AppLanguage } from "@/i18n";
 import { calculateInvoiceTotals } from "@/lib/gst-engine";
 import { formatPaise } from "@/lib/money";
@@ -78,6 +82,16 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<CreatedInvoiceReceipt | null>(null);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+
+  // In-shop UPI QR Collection Modal
+  const [upiCollectOpen, setUpiCollectOpen] = useState(false);
+  const [upiQrPayload, setUpiQrPayload] = useState<{
+    payeeUpiId: string;
+    qrDataUrl: string;
+    amountStr: string;
+  } | null>(null);
+  const [upiCollectRef, setUpiCollectRef] = useState("");
+  const [loadingQr, setLoadingQr] = useState(false);
 
   // Quick Add Customer Modal
   const [custModalOpen, setCustModalOpen] = useState(false);
@@ -266,6 +280,45 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
 
   async function handleGenerateInvoice() {
     if (cart.length === 0 || submitting) return;
+    if (paymentStatus === "PAID" && paymentMethod === "UPI") {
+      await openInShopUpiQr();
+      return;
+    }
+    await submitInvoiceRequest(paymentStatus, paymentMethod);
+  }
+
+  async function openInShopUpiQr() {
+    setError(null);
+    setUpiCollectRef("");
+    setUpiCollectOpen(true);
+    setLoadingQr(true);
+    try {
+      const custName = customers.find((c) => c.id === selectedCustomerId)?.name || t.billing.walkIn;
+      const res = await fetch(
+        `/api/seller/upi-qr?amountPaise=${totals.grandTotalPaise}&note=${encodeURIComponent(`Bill - ${custName}`)}`,
+        { cache: "no-store" },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setUpiQrPayload({
+          payeeUpiId: data.payeeUpiId,
+          qrDataUrl: data.qrDataUrl,
+          amountStr: data.amountStr,
+        });
+      }
+    } catch {
+      // Keep modal open even offline; shows UPI ID text
+    } finally {
+      setLoadingQr(false);
+    }
+  }
+
+  async function submitInvoiceRequest(
+    finalStatus: "PAID" | "UNPAID",
+    finalMethod: "CASH" | "UPI",
+    upiRefNote?: string,
+  ) {
+    if (cart.length === 0 || submitting) return;
     setError(null);
     setReceipt(null);
     setSubmitting(true);
@@ -273,8 +326,9 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
     const payload = {
       customerId: selectedCustomerId || null,
       placeOfSupplyState,
-      paymentStatus,
-      paymentMethod,
+      paymentStatus: finalStatus,
+      paymentMethod: finalMethod,
+      ...(upiRefNote?.trim() ? { notes: `UPI Ref: ${upiRefNote.trim()}` } : {}),
       items: cart.map((c) => ({
         productId: c.productId,
         quantityThousandths: c.quantityThousandths,
@@ -306,6 +360,8 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
         documentType: data.invoice.documentType,
         pdfUrl: data.pdfUrl,
       });
+      setUpiCollectOpen(false);
+      setUpiCollectRef("");
       setCart([]);
       setMobileSheetOpen(false);
       await loadData();
@@ -324,8 +380,8 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
           customerId: selectedCustomerId || null,
           customerName: customerObj?.name ?? t.billing.walkIn,
           placeOfSupplyState,
-          paymentStatus,
-          paymentMethod,
+          paymentStatus: finalStatus,
+          paymentMethod: finalMethod,
           items: cart.map((c) => {
             const p = productMap.get(c.productId);
             return {
@@ -344,6 +400,7 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
           documentType: totals.documentType,
           offlineProvisional: true,
         });
+        setUpiCollectOpen(false);
         setCart([]);
         setMobileSheetOpen(false);
       } else {
@@ -484,11 +541,19 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
               className="w-full min-h-[44px] px-2 rounded-[4px] border border-[#CBD5E1] bg-white text-[12px]"
             >
               <option value="CASH">{t.billing.paid} (Cash)</option>
-              <option value="UPI">{t.billing.paid} (UPI)</option>
+              <option value="UPI">UPI (Scan QR)</option>
               <option value="UNPAID">{t.billing.unpaid}</option>
             </select>
           </div>
         </div>
+        {paymentStatus === "PAID" && paymentMethod === "UPI" && (
+          <div className="p-2.5 rounded-[4px] bg-[#ECFDF5] border border-[#047857]/20 text-[12px] text-[#047857] flex items-center gap-2">
+            <QrCode className="w-4 h-4 shrink-0" />
+            <span>
+              Clicking below opens the live QR code (<strong className="font-mono-num">{seller.upiId || "msgowrish@sbi"}</strong>) so your in-shop customer can scan &amp; pay before you mark it received.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Low / negative stock warning (warns, does NOT block) */}
@@ -587,9 +652,16 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
         type="button"
         onClick={handleGenerateInvoice}
         disabled={cart.length === 0 || submitting}
-        className="w-full min-h-[44px] px-4 rounded-[4px] bg-[#047857] hover:bg-[#065F46] text-white font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
+        className="w-full min-h-[44px] px-4 rounded-[4px] bg-[#047857] hover:bg-[#065F46] text-white font-semibold disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
       >
-        {submitting ? t.billing.generating : t.billing.generateInvoice}
+        {paymentStatus === "PAID" && paymentMethod === "UPI" && <QrCode className="w-4 h-4" />}
+        <span>
+          {submitting
+            ? t.billing.generating
+            : paymentStatus === "PAID" && paymentMethod === "UPI"
+              ? "Show UPI QR & Generate Bill"
+              : t.billing.generateInvoice}
+        </span>
       </button>
     </div>
   );
@@ -702,31 +774,39 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
                   key={product.id}
                   className="elevation-1 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isLowStock ? "bg-[#92400E]" : "bg-[#10B981]"
-                        }`}
-                      />
-                      <span className="font-semibold text-[14px] text-[#0F172A] truncate">
-                        {getLocalizedProductName(product, lang)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1 text-[12px] text-[#475569]">
-                      <span className="font-mono-num font-semibold text-[#0F172A]">
-                        {formatPaise(pricePaise)}/{unitLabel(product.unit)}
-                      </span>
-                      <span className="font-mono-num text-[11px]">
-                        {product.sku}
-                      </span>
-                      <span>
-                        GST {(product.gstRateBps / 100).toFixed(0)}%
-                      </span>
-                      <span>
-                        Stock: {formatBaseStock(product.currentStockBaseUnits, product.unit)}
-                      </span>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <ProductThumbnail
+                      name={getLocalizedProductName(product, lang)}
+                      category={product.category}
+                      imageUrl={product.imageUrl}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isLowStock ? "bg-[#92400E]" : "bg-[#10B981]"
+                          }`}
+                        />
+                        <span className="font-semibold text-[14px] text-[#0F172A] truncate">
+                          {getLocalizedProductName(product, lang)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1 text-[12px] text-[#475569]">
+                        <span className="font-mono-num font-semibold text-[#0F172A]">
+                          {formatPaise(pricePaise)}/{unitLabel(product.unit)}
+                        </span>
+                        <span className="font-mono-num text-[11px]">
+                          {product.sku}
+                        </span>
+                        <span>
+                          GST {(product.gstRateBps / 100).toFixed(0)}%
+                        </span>
+                        <span>
+                          Stock: {formatBaseStock(product.currentStockBaseUnits, product.unit)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -778,7 +858,7 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
           </section>
 
           {/* Desktop & Tablet Right-hand Ledger (Tablet 5/12 (~40%) | Desktop 4/12) */}
-          <aside className="hidden md:block md:col-span-5 lg:col-span-4 sticky top-[120px]">
+          <aside className="hidden md:block md:col-span-5 lg:col-span-4 sticky top-[132px]">
             {ledgerPanel}
           </aside>
         </div>
@@ -822,10 +902,108 @@ export function BillingClient({ seller }: { seller: SellerSummary }) {
             disabled={cart.length === 0 || submitting}
             className="min-h-[44px] px-4 rounded-[4px] bg-[#047857] hover:bg-[#065F46] text-white font-semibold text-[13px] disabled:opacity-45"
           >
-            {submitting ? t.billing.generating : t.billing.generateInvoice}
+            {submitting
+              ? t.billing.generating
+              : paymentStatus === "PAID" && paymentMethod === "UPI"
+                ? "UPI QR & Bill"
+                : t.billing.generateInvoice}
           </button>
         </div>
       </div>
+
+      {/* In-Shop Customer UPI QR Collection Modal */}
+      {upiCollectOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F172A]/45 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="In-Shop UPI Payment QR"
+        >
+          <div className="elevation-3 w-full max-w-[460px] rounded-[4px] p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[#0F172A]">
+                  Scan &amp; Pay via UPI (In-Shop)
+                </h2>
+                <p className="text-[12px] text-[#475569]">
+                  Ask the customer to scan this QR code, verify payment in your UPI app, then click Mark Received.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpiCollectOpen(false)}
+                aria-label={t.common.close}
+                className="min-h-[44px] min-w-[44px] rounded-[4px] hover:bg-[#F1F5F9] inline-flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-[4px] bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col items-center text-center gap-3">
+              {loadingQr ? (
+                <div className="w-44 h-44 flex items-center justify-center text-[13px] text-[#475569]">
+                  Generating QR...
+                </div>
+              ) : upiQrPayload?.qrDataUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={upiQrPayload.qrDataUrl}
+                  alt="In-Shop Store UPI QR Code"
+                  className="w-44 h-44 border border-[#CBD5E1] rounded-[4px] bg-white"
+                />
+              ) : null}
+              <div>
+                <div className="text-[12px] text-[#475569]">{t.billing.grandTotal}</div>
+                <div className="font-mono-num text-[24px] font-bold text-[#0F172A]">
+                  {formatPaise(totals.grandTotalPaise)}
+                </div>
+                <div className="font-mono-num text-[13px] font-semibold text-[#047857] mt-0.5">
+                  UPI ID: {upiQrPayload?.payeeUpiId || seller.upiId || "msgowrish@sbi"}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-[#475569] mb-1">
+                UPI Transaction Ref / UTR (optional)
+              </label>
+              <input
+                type="text"
+                value={upiCollectRef}
+                onChange={(e) => setUpiCollectRef(e.target.value)}
+                placeholder="e.g. 412345678901"
+                className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1] font-mono-num"
+              />
+            </div>
+
+            {error && (
+              <div role="alert" className="p-2.5 rounded-[4px] bg-[#FEF2F2] text-[#B91C1C] text-[12px] font-medium">
+                {error}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitInvoiceRequest("PAID", "UPI", upiCollectRef)}
+                className="w-full min-h-[44px] px-4 rounded-[4px] bg-[#047857] hover:bg-[#065F46] text-white font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{submitting ? t.billing.generating : "Mark Money Received & Issue Paid Bill"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void submitInvoiceRequest("UNPAID", "UPI", upiCollectRef)}
+                className="w-full min-h-[44px] px-4 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F172A] font-medium text-[13px]"
+              >
+                Issue Bill as Unpaid (Verify Later)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Customer Modal */}
       {custModalOpen && (

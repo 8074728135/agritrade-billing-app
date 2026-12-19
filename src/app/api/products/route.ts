@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSellerSession } from "@/lib/auth";
-import { getBaseUnit, type UnitCode } from "@/lib/units";
+import { getBaseUnit, quantityThousandthsToBaseUnits, type UnitCode } from "@/lib/units";
 import { ALLOWED_GST_BPS } from "@/lib/gst-config";
 import { getIstDateOnly } from "@/lib/date-ist";
 import { publishStoreEvent } from "@/lib/realtime";
+import { OptionalProductImageSchema } from "@/lib/upi-and-media";
 
 function utcDateOnly(offsetDays = 0): Date {
   return getIstDateOnly(offsetDays);
@@ -18,6 +19,7 @@ const ProductCreateSchema = z.object({
   nameTe: z.string().trim().optional().default(""),
   nameHi: z.string().trim().optional().default(""),
   category: z.string().trim().min(2, "Category is required."),
+  imageUrl: OptionalProductImageSchema,
   unit: z.enum(["KG", "G", "LITRE", "PIECE", "DOZEN", "PACK"]),
   hsnCode: z.string().trim().regex(/^\d{4,8}$/, "HSN code must be 4 to 8 digits."),
   gstRateBps: z
@@ -27,6 +29,7 @@ const ProductCreateSchema = z.object({
   isLoose: z.boolean().default(true),
   lowStockThresholdBase: z.number().int().min(0).default(5000),
   initialPricePaise: z.number().int().min(0).optional(),
+  initialStockThousandths: z.number().int().min(0).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -88,6 +91,7 @@ export async function GET(req: NextRequest) {
       nameTe: p.nameTe,
       nameHi: p.nameHi,
       category: p.category,
+      imageUrl: p.imageUrl ?? null,
       unit: p.unit,
       baseUnit: p.baseUnit,
       hsnCode: p.hsnCode,
@@ -136,6 +140,7 @@ export async function POST(req: NextRequest) {
           nameTe: d.nameTe || d.nameEn,
           nameHi: d.nameHi || d.nameEn,
           category: d.category,
+          imageUrl: d.imageUrl || null,
           unit: d.unit,
           baseUnit,
           hsnCode: d.hsnCode,
@@ -156,6 +161,24 @@ export async function POST(req: NextRequest) {
             source: "MANUAL",
           },
         });
+      }
+
+      if (typeof d.initialStockThousandths === "number" && d.initialStockThousandths > 0) {
+        const openingBase = quantityThousandthsToBaseUnits(
+          d.initialStockThousandths,
+          d.unit as UnitCode,
+        );
+        if (openingBase > 0) {
+          await tx.stockMovement.create({
+            data: {
+              sellerId: seller.id,
+              productId: product.id,
+              changeBaseUnits: openingBase,
+              reason: "PURCHASE",
+              reference: "Opening Stock",
+            },
+          });
+        }
       }
 
       return product;

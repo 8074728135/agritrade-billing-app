@@ -72,16 +72,28 @@ export async function createInvoiceForSeller(input: CreateInvoiceInput) {
       input.placeOfSupplyState || customer?.stateCode || seller.stateCode;
 
     const productIds = [...new Set(input.items.map((i) => i.productId))];
-    const products = await tx.product.findMany({
-      where: { sellerId: input.sellerId, id: { in: productIds } },
-      include: {
-        dailyPrices: {
-          orderBy: { date: "desc" },
-          take: 1,
+    const [products, stockGrouped] = await Promise.all([
+      tx.product.findMany({
+        where: { sellerId: input.sellerId, id: { in: productIds } },
+        include: {
+          dailyPrices: {
+            orderBy: { date: "desc" },
+            take: 1,
+          },
         },
-      },
-    });
+      }),
+      input.enforceStockAvailability
+        ? tx.stockMovement.groupBy({
+            by: ["productId"],
+            where: { sellerId: input.sellerId, productId: { in: productIds } },
+            _sum: { changeBaseUnits: true },
+          })
+        : Promise.resolve([]),
+    ]);
     const productMap = new Map(products.map((p) => [p.id, p]));
+    const stockMap = new Map(
+      stockGrouped.map((s) => [s.productId, s._sum.changeBaseUnits ?? 0]),
+    );
 
     const engineLines: GstLineInput[] = [];
     const baseUnitsByIdx: number[] = [];
@@ -110,14 +122,11 @@ export async function createInvoiceForSeller(input: CreateInvoiceInput) {
           line.quantityThousandths,
           product.unit as UnitCode,
         );
-        const stockAgg = await tx.stockMovement.aggregate({
-          where: { sellerId: input.sellerId, productId: product.id },
-          _sum: { changeBaseUnits: true },
-        });
-        const availableBase = stockAgg._sum.changeBaseUnits ?? 0;
+        const availableBase = stockMap.get(product.id) ?? 0;
         if (availableBase < neededBase) {
           throw new Error(`Insufficient stock for ${localizedName}. Please adjust quantity.`);
         }
+        stockMap.set(product.id, availableBase - neededBase);
       }
 
       const unitPricePaise =
@@ -210,19 +219,16 @@ export async function createInvoiceForSeller(input: CreateInvoiceInput) {
       },
     });
 
-    // Automatic SALE stock movements
-    for (let i = 0; i < calc.lines.length; i++) {
-      const line = calc.lines[i];
-      await tx.stockMovement.create({
-        data: {
-          sellerId: seller.id,
-          productId: line.productId,
-          changeBaseUnits: -baseUnitsByIdx[i],
-          reason: "SALE",
-          reference: invoice.invoiceNumber,
-        },
-      });
-    }
+    // Automatic SALE stock movements in single batch
+    await tx.stockMovement.createMany({
+      data: calc.lines.map((line, i) => ({
+        sellerId: seller.id,
+        productId: line.productId,
+        changeBaseUnits: -baseUnitsByIdx[i],
+        reason: "SALE" as const,
+        reference: invoice.invoiceNumber,
+      })),
+    });
 
     // Record automatic payment for PAID customer invoices so ledger balance = invoices - payments
     if (customer && input.paymentStatus === "PAID" && calc.grandTotalPaise > 0) {
@@ -240,5 +246,5 @@ export async function createInvoiceForSeller(input: CreateInvoiceInput) {
     }
 
     return { invoice, deduplicated: false };
-  });
+  }, { maxWait: 15000, timeout: 25000 });
 }

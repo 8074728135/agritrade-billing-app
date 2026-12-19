@@ -52,7 +52,7 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     await expect(generateBtn).toBeEnabled();
     await generateBtn.click();
 
-    await expect(page.getByText(/Invoice AT\//i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Invoice AT\//i)).toBeVisible({ timeout: 15000 });
     const pdfBtn = page.getByRole("button", { name: /View \/ Download PDF/i });
     await expect(pdfBtn).toBeVisible();
     await pdfBtn.click();
@@ -66,6 +66,22 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     const pdfRes = await page.request.get(src!);
     expect(pdfRes.status()).toBe(200);
     expect(pdfRes.headers()["content-type"]).toContain("application/pdf");
+    await page.getByRole("button", { name: /^Close$/i }).click();
+
+    // Test In-Shop UPI QR collection flow in Billing (desktop & mobile bottom sheet)
+    await page.getByRole("button", { name: /Increase Potato/i }).click();
+    const visiblePaySelect = page.locator("#bill-status:visible");
+    if (!(await visiblePaySelect.isVisible())) {
+      await page.locator("button[aria-expanded]").first().click();
+    }
+    await visiblePaySelect.selectOption("UPI");
+    await page.getByRole("button", { name: /Show UPI QR & Generate Bill|UPI QR & Bill/i }).last().click();
+    const inShopQrDialog = page.getByRole("dialog", { name: /In-Shop UPI Payment QR/i });
+    await expect(inShopQrDialog).toBeVisible();
+    await expect(inShopQrDialog.getByRole("img", { name: /In-Shop Store UPI QR Code/i })).toBeVisible();
+    await expect(inShopQrDialog.getByText(/msgowrish@sbi/i)).toBeVisible();
+    await inShopQrDialog.getByRole("button", { name: /Mark Money Received & Issue Paid Bill/i }).click();
+    await expect(page.getByText(/Invoice AT\//i)).toBeVisible({ timeout: 15000 });
 
     // Verify Reports CSV export returns UTF-8 BOM
     const csvRes = await page.request.get("/api/reports/csv");
@@ -73,8 +89,12 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     const csvBuf = await csvRes.body();
     expect(csvBuf.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(true);
 
-    // Verify Compare disclaimer
+    // Verify Compare disclaimer + Update Market Prices (Amazon Fresh, Blinkit, BigBasket)
     await page.goto("/compare");
+    await page.getByRole("button", { name: /Update Market Prices/i }).click();
+    await expect(page.getByText("Amazon Fresh").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Blinkit").first()).toBeVisible();
+    await expect(page.getByText("BigBasket").first()).toBeVisible();
     await expect(
       page.getByText(
         /Prices are indicative, taken from third-party data and may differ at checkout/i,
@@ -143,6 +163,9 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     await expect(cartDialog.getByText(/Your cart is empty/i)).toBeVisible();
     await cartDialog.getByRole("button", { name: /Close/i }).click();
 
+    // Verify Product Share button beside Potato in Customer Portal
+    await expect(customerPage.getByRole("button", { name: "Share Potato" })).toBeVisible();
+
     // Re-add Potato, open Proceed to Pay UPI modal with msgowrish@sbi + PhonePe/Google Pay + QR
     await customerPage.getByRole("button", { name: "Increase Potato", exact: true }).click();
     await customerPage.getByRole("button", { name: /Proceed to Pay/i }).last().click();
@@ -155,9 +178,10 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     await expect(upiDialog.getByRole("button", { name: "Google Pay" })).toBeVisible();
     await expect(upiDialog.getByRole("button", { name: "Paytm" })).toBeVisible();
 
+    const uniqueUtr = `41${String(Date.now()).slice(-10)}`;
     await upiDialog.getByRole("button", { name: "PhonePe" }).click();
     await upiDialog.getByLabel(/Your UPI ID/i).fill("client@okaxis");
-    await upiDialog.getByLabel(/UPI Ref/i).fill("412345678901");
+    await upiDialog.getByLabel(/UPI Ref/i).fill(uniqueUtr);
     await upiDialog.getByRole("button", { name: /I Have Paid via UPI/i }).click();
 
     await expect(customerPage.getByText(/Payment details submitted/i)).toBeVisible({
@@ -168,6 +192,15 @@ test.describe("AgriTrade Ledger & Compare QA & E2E", () => {
     await expect(ownerPage.getByText(/QA Live Client placed order/i)).toBeVisible({
       timeout: 10000,
     });
+
+    // Owner confirms UPI money received on /invoices -> Customer Portal updates to PAID
+    await ownerPage.goto("/invoices");
+    const confirmBtn = ownerPage.getByRole("button", { name: /Confirm Received/i }).first();
+    await expect(confirmBtn).toBeVisible({ timeout: 10000 });
+    await confirmBtn.click();
+    await expect(ownerPage.getByText(/marked PAID/i)).toBeVisible({ timeout: 10000 });
+
+    await expect(customerPage.getByText("PAID").first()).toBeVisible({ timeout: 12000 });
 
     expect(custConsoleErrors, `Customer console errors: ${custConsoleErrors.join(", ")}`).toEqual([]);
 

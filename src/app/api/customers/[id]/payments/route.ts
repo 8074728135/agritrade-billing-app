@@ -112,7 +112,7 @@ export async function POST(
       }
 
       return { created, outstandingPaise };
-    });
+    }, { maxWait: 15000, timeout: 25000 });
 
     await publishStoreEvent({
       type: "payment:recorded",

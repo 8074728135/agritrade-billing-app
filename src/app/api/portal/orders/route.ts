@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/prisma";
 import { requireCustomerSession } from "@/lib/auth";
 import { createInvoiceForSeller } from "@/lib/invoice-service";
 import { createSignedPdfToken } from "@/lib/signed-url";
 import { publishStoreEvent } from "@/lib/realtime";
-
-const UPI_ID_REGEX = /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z0-9]{2,}$/;
+import { UPI_ID_REGEX, UPI_REF_REGEX } from "@/lib/upi-and-media";
 
 const PortalOrderSchema = z
   .object({
@@ -31,6 +31,13 @@ const PortalOrderSchema = z
           message: "Enter your valid UPI ID (e.g. name@okaxis or 9876543210@ybl).",
         });
       }
+      const ref = val.upiReference.trim();
+      if (ref && !UPI_REF_REGEX.test(ref)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "UPI Transaction ID / UTR must be 8–40 alphanumeric characters.",
+        });
+      }
     }
   });
 
@@ -52,6 +59,25 @@ export async function POST(req: NextRequest) {
 
     const d = parsed.data;
     const isUpi = d.paymentChoice === "UPI_INITIATED";
+    const trimmedRef = d.upiReference.trim();
+
+    if (isUpi && trimmedRef) {
+      const duplicate = await prisma.invoice.findFirst({
+        where: {
+          sellerId: customer.sellerId,
+          upiReference: trimmedRef,
+          upiClaimStatus: { not: "REJECTED" },
+          paymentStatus: { not: "CANCELLED" },
+        },
+        select: { invoiceNumber: true },
+      });
+      if (duplicate) {
+        return NextResponse.json(
+          { error: `Transaction ID ${trimmedRef} is already linked to invoice ${duplicate.invoiceNumber}.` },
+          { status: 400 },
+        );
+      }
+    }
 
     const result = await createInvoiceForSeller({
       sellerId: customer.sellerId,

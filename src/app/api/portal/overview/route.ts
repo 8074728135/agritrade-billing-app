@@ -56,6 +56,7 @@ export async function GET() {
       nameTe: p.nameTe,
       nameHi: p.nameHi,
       category: p.category,
+      imageUrl: p.imageUrl ?? null,
       unit: p.unit,
       hsnCode: p.hsnCode,
       gstRateBps: p.gstRateBps,

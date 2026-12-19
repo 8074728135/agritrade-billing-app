@@ -31,12 +31,23 @@ describe("Price Comparison Normalisation & Provider (Prompt 11)", () => {
     expect(stale.ageLabel).toBe("2 days ago");
   });
 
-  it("LicensedCatalogProvider returns normalized structures without scraping", async () => {
+  it("LicensedCatalogProvider returns Amazon Fresh, Blinkit, and BigBasket only for passed store products", async () => {
     const provider = new LicensedCatalogProvider();
     const res = await provider.fetchListingsForProducts([
       { id: "p1", sku: "VEG-001", nameEn: "Tomato (Nattu)", unit: "KG", isLoose: true },
+      { id: "p2", sku: "CUSTOM-99", nameEn: "Organic Honey", unit: "PACK", isLoose: false, todayPricePaise: 24000 },
     ]);
-    expect(res["p1"]?.length).toBeGreaterThan(0);
+    expect(Object.keys(res)).toEqual(["p1", "p2"]);
+    expect(res["p1"].map((x) => x.marketplaceName)).toEqual([
+      "Amazon Fresh",
+      "Blinkit",
+      "BigBasket",
+    ]);
+    expect(res["p2"].map((x) => x.marketplaceName)).toEqual([
+      "Amazon Fresh",
+      "Blinkit",
+      "BigBasket",
+    ]);
     expect(res["p1"][0].source).toBe("LicensedCatalogProvider");
   });
 });

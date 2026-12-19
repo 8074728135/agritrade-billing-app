@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   const amountPaiseRaw = Number.parseInt(searchParams.get("amountPaise") ?? "0", 10);
   const amountPaise = Number.isFinite(amountPaiseRaw) && amountPaiseRaw > 0 ? amountPaiseRaw : 0;
   const note = (searchParams.get("note") ?? `Order - ${customer.name}`).slice(0, 60);
+  const tr = (searchParams.get("ref") ?? `AT${Date.now().toString(36).toUpperCase()}`).slice(0, 35);
 
   const payeeUpiId = customer.seller.upiId || "msgowrish@sbi";
   const rupees = Math.floor(amountPaise / 100);
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
     ...(amountPaise > 0 ? { am: amountStr } : {}),
     cu: "INR",
     tn: note,
+    tr,
   }).toString();
 
   const upiUri = `upi://pay?${query}`;

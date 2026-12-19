@@ -37,8 +37,10 @@ export interface PriceProvider {
       id: string;
       sku: string;
       nameEn: string;
+      category?: string;
       unit: UnitCode;
       isLoose: boolean;
+      todayPricePaise?: number | null;
     }>,
   ): Promise<Record<string, RawMarketplaceListing[]>>;
 }

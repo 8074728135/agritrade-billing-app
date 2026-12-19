@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
-import { Search, Plus, Copy, Download, Eye, EyeOff, Edit3, Check } from "lucide-react";
+import { Search, Plus, Copy, Download, Eye, EyeOff, Edit3, Check, ImagePlus, Trash2 } from "lucide-react";
 import { AppShell, type SellerSummary } from "@/components/AppShell";
+import { ProductThumbnail, compressImageFileToDataUrl } from "@/components/ProductThumbnail";
 import { getDictionary, getLocalizedProductName, type AppLanguage } from "@/i18n";
 import { formatPaise, parseRupeesToPaise } from "@/lib/money";
 import { GST_RATE_OPTIONS } from "@/lib/gst-config";
-import { formatBaseStock, unitLabel, type UnitCode } from "@/lib/units";
+import { formatBaseStock, parseQuantityInputToThousandths, unitLabel, type UnitCode } from "@/lib/units";
 import { useStoreRealtimeListener } from "@/lib/use-realtime";
 
 export interface ProductRow {
@@ -17,6 +18,7 @@ export interface ProductRow {
   nameTe: string;
   nameHi: string;
   category: string;
+  imageUrl?: string | null;
   unit: UnitCode;
   hsnCode: string;
   gstRateBps: number;
@@ -45,7 +47,18 @@ const CATEGORIES = [
   "Dairy & Oils",
   "Spices & Condiments",
   "Packaged Goods",
+  "Beverages & Snacks",
 ];
+
+const CATEGORY_DEFAULTS: Record<string, { hsn: string; gstBps: number; unit: UnitCode; isLoose: boolean }> = {
+  Vegetables: { hsn: "0702", gstBps: 0, unit: "KG", isLoose: true },
+  Fruits: { hsn: "0803", gstBps: 0, unit: "KG", isLoose: true },
+  "Grains & Pulses": { hsn: "1006", gstBps: 0, unit: "KG", isLoose: true },
+  "Dairy & Oils": { hsn: "1512", gstBps: 500, unit: "LITRE", isLoose: false },
+  "Spices & Condiments": { hsn: "0910", gstBps: 500, unit: "PACK", isLoose: false },
+  "Packaged Goods": { hsn: "1905", gstBps: 1200, unit: "PACK", isLoose: false },
+  "Beverages & Snacks": { hsn: "2106", gstBps: 1200, unit: "PACK", isLoose: false },
+};
 
 function paiseToInputStr(paise: number | null): string {
   if (paise === null || paise === undefined) return "";
@@ -79,12 +92,16 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
   const [formNameTe, setFormNameTe] = useState("");
   const [formNameHi, setFormNameHi] = useState("");
   const [formCategory, setFormCategory] = useState("Vegetables");
+  const [formCustomCategory, setFormCustomCategory] = useState("");
+  const [formImageUrl, setFormImageUrl] = useState("");
   const [formUnit, setFormUnit] = useState<UnitCode>("KG");
   const [formHsn, setFormHsn] = useState("0702");
   const [formGstBps, setFormGstBps] = useState(0);
   const [formIsLoose, setFormIsLoose] = useState(true);
   const [formThreshold, setFormThreshold] = useState("5000");
   const [formInitialPrice, setFormInitialPrice] = useState("");
+  const [formInitialStock, setFormInitialStock] = useState("");
+  const [imageError, setImageError] = useState<string | null>(null);
 
   const t = getDictionary(lang);
 
@@ -221,12 +238,16 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
     setFormNameTe("");
     setFormNameHi("");
     setFormCategory("Vegetables");
+    setFormCustomCategory("");
+    setFormImageUrl("");
+    setImageError(null);
     setFormUnit("KG");
     setFormHsn("0702");
     setFormGstBps(0);
     setFormIsLoose(true);
     setFormThreshold("5000");
     setFormInitialPrice("");
+    setFormInitialStock("");
     setModalOpen(true);
   }
 
@@ -237,28 +258,62 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
     setFormNameTa(p.nameTa);
     setFormNameTe(p.nameTe);
     setFormNameHi(p.nameHi);
-    setFormCategory(p.category);
+    if (CATEGORIES.includes(p.category)) {
+      setFormCategory(p.category);
+      setFormCustomCategory("");
+    } else {
+      setFormCategory("__CUSTOM__");
+      setFormCustomCategory(p.category);
+    }
+    setFormImageUrl(p.imageUrl ?? "");
+    setImageError(null);
     setFormUnit(p.unit);
     setFormHsn(p.hsnCode);
     setFormGstBps(p.gstRateBps);
     setFormIsLoose(p.isLoose);
     setFormThreshold(String(p.lowStockThresholdBase));
     setFormInitialPrice("");
+    setFormInitialStock("");
     setModalOpen(true);
+  }
+
+  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    setImageError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      setFormImageUrl(dataUrl);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : "Could not process image.");
+    }
   }
 
   async function handleSaveProduct(e: React.FormEvent) {
     e.preventDefault();
     setBanner(null);
+    setImageError(null);
+    const resolvedCategory =
+      formCategory === "__CUSTOM__" ? formCustomCategory.trim() : formCategory;
+    if (!resolvedCategory || resolvedCategory.length < 2) {
+      setImageError("Please choose or enter a valid category.");
+      return;
+    }
+
     setSaving(true);
     try {
+      const stockThousandths =
+        !editingId && formInitialStock.trim()
+          ? parseQuantityInputToThousandths(formInitialStock, formUnit)
+          : undefined;
       const payload = {
         ...(editingId ? {} : { sku: formSku || undefined }),
         nameEn: formNameEn,
         nameTa: formNameTa,
         nameTe: formNameTe,
         nameHi: formNameHi,
-        category: formCategory,
+        category: resolvedCategory,
+        imageUrl: formImageUrl.trim() ? formImageUrl.trim() : null,
         unit: formUnit,
         hsnCode: formHsn,
         gstRateBps: formGstBps,
@@ -266,6 +321,9 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
         lowStockThresholdBase: Number.parseInt(formThreshold, 10) || 0,
         ...(!editingId && formInitialPrice
           ? { initialPricePaise: parseRupeesToPaise(formInitialPrice) }
+          : {}),
+        ...(typeof stockThousandths === "number" && stockThousandths > 0
+          ? { initialStockThousandths: stockThousandths }
           : {}),
       };
 
@@ -276,12 +334,20 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
       });
       const data = await res.json();
       if (!res.ok) {
+        setImageError(data.error || t.common.error);
         setBanner({ type: "error", text: data.error || t.common.error });
         return;
       }
+      setBanner({
+        type: "success",
+        text: editingId
+          ? `Updated ${formNameEn}`
+          : `Added ${formNameEn} (${resolvedCategory})`,
+      });
       setModalOpen(false);
       await loadProducts();
     } catch (err) {
+      setImageError(err instanceof Error ? err.message : t.common.error);
       setBanner({ type: "error", text: err instanceof Error ? err.message : t.common.error });
     } finally {
       setSaving(false);
@@ -384,7 +450,7 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {["ALL", ...CATEGORIES].map((cat) => {
+            {["ALL", ...Array.from(new Set([...CATEGORIES, ...products.map((p) => p.category)]))].map((cat) => {
               const active = categoryFilter === cat;
               return (
                 <button
@@ -460,18 +526,25 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                           idx % 2 === 1 ? "bg-[#F8FAFC]" : "bg-white"
                         }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-[14px] text-[#0F172A]">
-                              {getLocalizedProductName(p, lang)}
-                            </span>
-                            <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#F1F5F9] text-[#475569]">
-                              {p.sku}
-                            </span>
-                            <span className="text-[12px] text-[#475569]">
-                              /{unitLabel(p.unit)}
-                            </span>
-                          </div>
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <ProductThumbnail
+                            name={getLocalizedProductName(p, lang)}
+                            category={p.category}
+                            imageUrl={p.imageUrl}
+                            size="md"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-[14px] text-[#0F172A]">
+                                {getLocalizedProductName(p, lang)}
+                              </span>
+                              <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#F1F5F9] text-[#475569]">
+                                {p.sku}
+                              </span>
+                              <span className="text-[12px] text-[#475569]">
+                                /{unitLabel(p.unit)}
+                              </span>
+                            </div>
                           <div className="text-[12px] text-[#475569] mt-0.5 flex flex-wrap gap-x-3">
                             <span>
                               {t.catalogue.lastUpdated}: {updatedLabel}
@@ -503,6 +576,7 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                               </button>
                             </div>
                           )}
+                          </div>
                         </div>
 
                         {/* Locked Rupee Prefix Currency Input */}
@@ -560,12 +634,22 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                       {p.sku}
                     </td>
                     <td className="py-2 px-3">
-                      <div className="font-medium text-[#0F172A]">
-                        {getLocalizedProductName(p, lang)}
+                      <div className="flex items-center gap-2.5">
+                        <ProductThumbnail
+                          name={getLocalizedProductName(p, lang)}
+                          category={p.category}
+                          imageUrl={p.imageUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium text-[#0F172A]">
+                            {getLocalizedProductName(p, lang)}
+                          </div>
+                          {lang !== "en" && (
+                            <div className="text-[11px] text-[#475569]">{p.nameEn}</div>
+                          )}
+                        </div>
                       </div>
-                      {lang !== "en" && (
-                        <div className="text-[11px] text-[#475569]">{p.nameEn}</div>
-                      )}
                     </td>
                     <td className="py-2 px-3 text-[#475569]">{p.category}</td>
                     <td className="py-2 px-3 font-mono-num text-[#475569]">{p.hsnCode}</td>
@@ -627,6 +711,57 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
               {editingId ? t.catalogue.editProduct : t.catalogue.addProduct}
             </h2>
             <form onSubmit={handleSaveProduct} className="space-y-3">
+              {/* Product Photo Upload & URL */}
+              <div className="p-3 rounded-[4px] bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-[#0F172A]">
+                    Product Photo (visible in Owner &amp; Customer Portal)
+                  </span>
+                  {formImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFormImageUrl("")}
+                      className="text-[12px] text-[#B91C1C] hover:underline inline-flex items-center gap-1 font-medium"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <ProductThumbnail
+                    name={formNameEn || "Product"}
+                    category={formCategory === "__CUSTOM__" ? formCustomCategory || "Vegetables" : formCategory}
+                    imageUrl={formImageUrl}
+                    size="lg"
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <label className="min-h-[40px] px-3 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[12px] font-semibold text-[#0F172A] inline-flex items-center gap-1.5 cursor-pointer">
+                      <ImagePlus className="w-4 h-4 text-[#047857]" />
+                      <span>Upload Photo from Device</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                    <input
+                      type="url"
+                      value={formImageUrl.startsWith("data:") ? "" : formImageUrl}
+                      onChange={(e) => setFormImageUrl(e.target.value)}
+                      placeholder="Or paste image URL (https://...)"
+                      className="w-full min-h-[38px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white text-[12px]"
+                    />
+                  </div>
+                </div>
+                {imageError && (
+                  <p role="alert" className="text-[12px] text-[#B91C1C] font-medium">
+                    {imageError}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[12px] font-medium mb-1">{t.catalogue.nameEn}</label>
@@ -683,7 +818,17 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                   <label className="block text-[12px] font-medium mb-1">{t.catalogue.category}</label>
                   <select
                     value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setFormCategory(nextCat);
+                      if (!editingId && CATEGORY_DEFAULTS[nextCat]) {
+                        const defs = CATEGORY_DEFAULTS[nextCat];
+                        setFormHsn(defs.hsn);
+                        setFormGstBps(defs.gstBps);
+                        setFormUnit(defs.unit);
+                        setFormIsLoose(defs.isLoose);
+                      }
+                    }}
                     className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1] bg-white"
                   >
                     {CATEGORIES.map((c) => (
@@ -691,8 +836,24 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                         {c}
                       </option>
                     ))}
+                    <option value="__CUSTOM__">+ Custom Category</option>
                   </select>
                 </div>
+                {formCategory === "__CUSTOM__" && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">
+                      Custom Category Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formCustomCategory}
+                      onChange={(e) => setFormCustomCategory(e.target.value)}
+                      placeholder="e.g. Organic Honey & Bakery"
+                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1]"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-[12px] font-medium mb-1">{t.catalogue.unit}</label>
                   <select
@@ -745,19 +906,34 @@ export function CatalogueClient({ seller }: { seller: SellerSummary }) {
                   />
                 </div>
                 {!editingId && (
-                  <div>
-                    <label className="block text-[12px] font-medium mb-1">
-                      {t.catalogue.yourPrice} (₹)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={formInitialPrice}
-                      onChange={(e) => setFormInitialPrice(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1] font-mono-num text-right"
-                    />
-                  </div>
+                  <>
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1">
+                        {t.catalogue.yourPrice} (₹)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={formInitialPrice}
+                        onChange={(e) => setFormInitialPrice(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1] font-mono-num text-right"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1">
+                        Opening Stock ({unitLabel(formUnit)})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={formInitialStock}
+                        onChange={(e) => setFormInitialStock(e.target.value)}
+                        placeholder="e.g. 25"
+                        className="w-full min-h-[44px] px-3 rounded-[4px] border border-[#CBD5E1] font-mono-num text-right"
+                      />
+                    </div>
+                  </>
                 )}
               </div>
 

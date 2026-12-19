@@ -91,6 +91,8 @@ export async function GET() {
         nameTa: product.nameTa,
         nameTe: product.nameTe,
         nameHi: product.nameHi,
+        category: product.category,
+        imageUrl: product.imageUrl ?? null,
         unit: product.unit,
         isLoose: product.isLoose,
         sellerPricePaise,

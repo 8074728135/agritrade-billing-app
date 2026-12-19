@@ -5,6 +5,7 @@ import { requireSellerSession } from "@/lib/auth";
 import { getBaseUnit, type UnitCode } from "@/lib/units";
 import { ALLOWED_GST_BPS } from "@/lib/gst-config";
 import { publishStoreEvent } from "@/lib/realtime";
+import { OptionalProductImageSchema } from "@/lib/upi-and-media";
 
 const ProductPatchSchema = z.object({
   nameEn: z.string().trim().min(2).optional(),
@@ -12,6 +13,7 @@ const ProductPatchSchema = z.object({
   nameTe: z.string().trim().optional(),
   nameHi: z.string().trim().optional(),
   category: z.string().trim().min(2).optional(),
+  imageUrl: OptionalProductImageSchema,
   unit: z.enum(["KG", "G", "LITRE", "PIECE", "DOZEN", "PACK"]).optional(),
   hsnCode: z.string().trim().regex(/^\d{4,8}$/).optional(),
   gstRateBps: z.number().int().refine((v) => ALLOWED_GST_BPS.has(v)).optional(),
@@ -52,6 +54,7 @@ export async function PATCH(
       where: { id: existing.id },
       data: {
         ...d,
+        ...(d.imageUrl !== undefined ? { imageUrl: d.imageUrl || null } : {}),
         ...(d.unit ? { baseUnit: getBaseUnit(d.unit as UnitCode) } : {}),
       },
     });

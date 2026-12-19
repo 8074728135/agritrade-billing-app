@@ -51,16 +51,16 @@ export async function POST(
         },
       });
 
-      // Reverse every SALE stock movement cleanly so current stock remains exact
-      for (const item of invoice.items) {
-        await tx.stockMovement.create({
-          data: {
+      // Reverse every SALE stock movement cleanly in one batch
+      if (invoice.items.length > 0) {
+        await tx.stockMovement.createMany({
+          data: invoice.items.map((item) => ({
             sellerId: seller.id,
             productId: item.productId,
             changeBaseUnits: item.baseUnits,
-            reason: "CANCELLATION_REVERSAL",
+            reason: "CANCELLATION_REVERSAL" as const,
             reference: `CANCEL ${invoice.invoiceNumber}: ${parsed.data.reason}`,
-          },
+          })),
         });
       }
 
@@ -70,7 +70,7 @@ export async function POST(
       });
 
       return cancelled;
-    });
+    }, { maxWait: 15000, timeout: 25000 });
 
     await publishStoreEvent({
       type: "invoice:cancelled",

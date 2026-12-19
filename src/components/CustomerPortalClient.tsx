@@ -22,7 +22,9 @@ import {
   Phone,
   MapPin,
   Smartphone,
+  Share2,
 } from "lucide-react";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import {
   getDictionary,
   getLocalizedProductName,
@@ -74,6 +76,7 @@ interface CatalogProduct {
   nameTe: string;
   nameHi: string;
   category: string;
+  imageUrl?: string | null;
   unit: UnitCode;
   hsnCode: string;
   gstRateBps: number;
@@ -169,6 +172,12 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
   const [customerUpiId, setCustomerUpiId] = useState("");
   const [utrRef, setUtrRef] = useState("");
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [upiAppLaunched, setUpiAppLaunched] = useState(false);
+  const [returnedFromUpiApp, setReturnedFromUpiApp] = useState(false);
+
+  const [sharedProductId, setSharedProductId] = useState<string | null>(null);
+  const [shareMenuProductId, setShareMenuProductId] = useState<string | null>(null);
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
 
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +187,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
 
   const t = getDictionary(lang);
   const cartStorageKey = `agritrade_customer_cart_v1_${customer.id}`;
+  const pendingUpiStorageKey = `agritrade_pending_upi_v1_${customer.id}`;
   const storeUpiId = customer.seller.upiId || "msgowrish@sbi";
 
   const refreshOverview = useCallback(async () => {
@@ -194,6 +204,60 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
     }
   }, []);
 
+  // Check URL ?product=<id> highlight and pending UPI return state on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      const params = new URLSearchParams(window.location.search);
+      const shared = params.get("product");
+      if (shared) {
+        setSharedProductId(shared);
+        setTab("shop");
+      }
+
+      try {
+        const pendingRaw = window.localStorage.getItem(pendingUpiStorageKey);
+        if (pendingRaw) {
+          const pending = JSON.parse(pendingRaw) as {
+            upiApp?: (typeof UPI_APPS)[number]["id"];
+            launchedAt?: number;
+          };
+          if (pending.launchedAt && Date.now() - pending.launchedAt < 30 * 60 * 1000) {
+            if (pending.upiApp) setSelectedUpiApp(pending.upiApp);
+            setUpiAppLaunched(true);
+            setReturnedFromUpiApp(true);
+            setPayModalOpen(true);
+          } else {
+            window.localStorage.removeItem(pendingUpiStorageKey);
+          }
+        }
+      } catch {
+        // Ignore malformed storage
+      }
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pendingUpiStorageKey]);
+
+  // Auto-detect when customer returns to the website tab from PhonePe/GPay/Paytm
+  useEffect(() => {
+    if (!upiAppLaunched) return;
+    const markReturned = () => {
+      if (document.visibilityState === "visible") {
+        setReturnedFromUpiApp(true);
+      }
+    };
+    window.addEventListener("focus", markReturned);
+    document.addEventListener("visibilitychange", markReturned);
+    return () => {
+      window.removeEventListener("focus", markReturned);
+      document.removeEventListener("visibilitychange", markReturned);
+    };
+  }, [upiAppLaunched]);
   // Load persisted cart from localStorage cleanly on mount
   useEffect(() => {
     let active = true;
@@ -281,7 +345,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
 
   const filteredCatalogue = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return catalogue.filter((p) => {
+    const list = catalogue.filter((p) => {
       if (categoryFilter !== "ALL" && p.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -291,7 +355,11 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
         p.nameHi.toLowerCase().includes(q)
       );
     });
-  }, [catalogue, search, categoryFilter]);
+    if (!sharedProductId) return list;
+    return [...list].sort((a, b) =>
+      a.id === sharedProductId ? -1 : b.id === sharedProductId ? 1 : 0,
+    );
+  }, [catalogue, search, categoryFilter, sharedProductId]);
 
   function setQty(productId: string, nextThousandths: number) {
     setStockNotice(null);
@@ -355,6 +423,8 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
   async function openPaymentModal(existingInvoice: PortalInvoice | null) {
     setError(null);
     setPayTargetInvoice(existingInvoice);
+    setUpiAppLaunched(false);
+    setReturnedFromUpiApp(false);
     setPayModalOpen(true);
     setCartDrawerOpen(false);
     const amountPaise = existingInvoice
@@ -402,6 +472,13 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
         }
         setPayModalOpen(false);
         setPayTargetInvoice(null);
+        setUpiAppLaunched(false);
+        setReturnedFromUpiApp(false);
+        try {
+          window.localStorage.removeItem(pendingUpiStorageKey);
+        } catch {
+          // Ignore storage error
+        }
         setUtrRef("");
         await refreshOverview();
       } catch {
@@ -436,6 +513,13 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
       setOrderNotes("");
       setUtrRef("");
       setPayModalOpen(false);
+      setUpiAppLaunched(false);
+      setReturnedFromUpiApp(false);
+      try {
+        window.localStorage.removeItem(pendingUpiStorageKey);
+      } catch {
+        // Ignore storage error
+      }
       setOrderNotice({
         invoiceNumber: data.invoice.invoiceNumber,
         pdfUrl: data.pdfUrl,
@@ -490,6 +574,61 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
     return upiQrInfo[found.key];
   }
 
+  function handleLaunchUpiApp() {
+    setUpiAppLaunched(true);
+    setReturnedFromUpiApp(false);
+    try {
+      window.localStorage.setItem(
+        pendingUpiStorageKey,
+        JSON.stringify({
+          upiApp: selectedUpiApp,
+          launchedAt: Date.now(),
+          targetInvoiceId: payTargetInvoice?.id ?? null,
+        }),
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function buildProductSharePayload(p: CatalogProduct) {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const shareUrl = `${origin}/portal?product=${encodeURIComponent(p.id)}`;
+    const priceText =
+      p.sellingPricePaise !== null
+        ? `${formatPaise(p.sellingPricePaise)}/${unitLabel(p.unit)}`
+        : "Fresh stock available";
+    const name = getLocalizedProductName(p, lang);
+    const text = `${name} (${priceText}) at ${customer.seller.businessName}\nOrder here: ${shareUrl}`;
+    return { shareUrl, name, text };
+  }
+
+  async function handleShareProduct(p: CatalogProduct) {
+    const { shareUrl, name, text } = buildProductSharePayload(p);
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: name, text, url: shareUrl });
+        return;
+      } catch {
+        // User cancelled or browser blocked native share; show fallback share menu
+      }
+    }
+    setShareMenuProductId((prev) => (prev === p.id ? null : p.id));
+  }
+
+  async function handleCopyProductShareLink(p: CatalogProduct) {
+    const { shareUrl } = buildProductSharePayload(p);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShareId(p.id);
+      window.setTimeout(() => {
+        setCopiedShareId((cur) => (cur === p.id ? null : cur));
+      }, 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
   const cartItemsPanel = (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -520,12 +659,22 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
             return (
               <div key={line.productId} className="py-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-medium text-[14px] text-[#0F172A] truncate">
-                      {line.name}
-                    </div>
-                    <div className="text-[11px] font-mono-num text-[#475569]">
-                      {formatPaise(line.unitPricePaise)}/{unitLabel(unit)}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {prod && (
+                      <ProductThumbnail
+                        name={line.name}
+                        category={prod.category}
+                        imageUrl={prod.imageUrl}
+                        size="sm"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-medium text-[14px] text-[#0F172A] truncate">
+                        {line.name}
+                      </div>
+                      <div className="text-[11px] font-mono-num text-[#475569]">
+                        {formatPaise(line.unitPricePaise)}/{unitLabel(unit)}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -883,6 +1032,12 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                                 {t.portal.awaitingOwnerConfirm}
                               </span>
                             )}
+                          {inv.upiClaimStatus === "REJECTED" &&
+                            inv.paymentStatus !== "PAID" && (
+                              <span className="px-2 py-0.5 rounded-[8px] bg-[#FEF2F2] text-[#B91C1C] text-[11px] font-semibold">
+                                UPI Claim Rejected • Retry Pay
+                              </span>
+                            )}
                         </div>
                         <div className="text-[12px] text-[#475569]">
                           {inv.items
@@ -1015,47 +1170,113 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                     const lowStock =
                       p.currentStockBaseUnits > 0 &&
                       p.currentStockBaseUnits <= p.lowStockThresholdBase;
+                    const isSharedHighlight = sharedProductId === p.id;
+                    const shareMenuOpen = shareMenuProductId === p.id;
+                    const sharePayload = buildProductSharePayload(p);
 
                     return (
                       <div
                         key={p.id}
-                        className={`elevation-1 p-4 flex flex-col justify-between gap-3 ${
-                          qty > 0 ? "border-[#047857] ring-1 ring-[#047857]/20" : ""
+                        className={`elevation-1 p-4 h-full flex flex-col justify-between gap-3 relative ${
+                          isSharedHighlight
+                            ? "border-[#047857] ring-2 ring-[#047857]/35"
+                            : qty > 0
+                              ? "border-[#047857] ring-1 ring-[#047857]/20"
+                              : ""
                         }`}
                       >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="font-semibold text-[15px] text-[#0F172A]">
-                              {getLocalizedProductName(p, lang)}
-                            </span>
-                            <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-[8px] shrink-0 ${
-                                outOfStock
-                                  ? "bg-[#FEF2F2] text-[#B91C1C]"
-                                  : lowStock
-                                    ? "bg-[#FFFBEB] text-[#92400E]"
-                                    : "bg-[#ECFDF5] text-[#047857]"
-                              }`}
-                            >
-                              {outOfStock
-                                ? t.portal.outOfStock
-                                : lowStock
-                                  ? t.portal.lowStock
-                                  : t.portal.inStock}
-                            </span>
+                        <div className="space-y-2.5">
+                          <div className="flex items-start gap-3">
+                            <ProductThumbnail
+                              name={getLocalizedProductName(p, lang)}
+                              category={p.category}
+                              imageUrl={p.imageUrl}
+                              size="lg"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-semibold text-[15px] leading-5 text-[#0F172A] line-clamp-2">
+                                  {getLocalizedProductName(p, lang)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleShareProduct(p)}
+                                  aria-label={`Share ${p.nameEn}`}
+                                  title={`Share ${p.nameEn}`}
+                                  className="min-h-[36px] min-w-[36px] px-2 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#475569] hover:text-[#047857] inline-flex items-center justify-center gap-1 text-[11px] font-semibold shrink-0"
+                                >
+                                  <Share2 className="w-3.5 h-3.5" />
+                                  <span>Share</span>
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[12px] text-[#475569]">{p.category}</span>
+                                <span
+                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-[8px] ${
+                                    outOfStock
+                                      ? "bg-[#FEF2F2] text-[#B91C1C]"
+                                      : lowStock
+                                        ? "bg-[#FFFBEB] text-[#92400E]"
+                                        : "bg-[#ECFDF5] text-[#047857]"
+                                  }`}
+                                >
+                                  {outOfStock
+                                    ? t.portal.outOfStock
+                                    : lowStock
+                                      ? t.portal.lowStock
+                                      : t.portal.inStock}
+                                </span>
+                                {isSharedHighlight && (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#ECFDF5] text-[#047857]">
+                                    Shared Item
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div className="flex items-center justify-between gap-2 mt-1">
-                            <span className="text-[12px] text-[#475569]">{p.category}</span>
+
+                          {shareMenuOpen && (
+                            <div className="p-2.5 rounded-[4px] bg-[#F8FAFC] border border-[#CBD5E1] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                              <a
+                                href={`https://wa.me/?text=${encodeURIComponent(sharePayload.text)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="min-h-[34px] px-2.5 rounded-[4px] bg-[#047857] text-white font-semibold inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyProductShareLink(p)}
+                                className="min-h-[34px] px-2.5 rounded-[4px] border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] font-medium inline-flex items-center gap-1"
+                              >
+                                {copiedShareId === p.id ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-[#047857]" />
+                                    <span>Link Copied!</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copy Link</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <div className="font-mono-num text-[18px] font-bold text-[#0F172A]">
+                              {p.sellingPricePaise !== null
+                                ? `${formatPaise(p.sellingPricePaise)} / ${unitLabel(p.unit)}`
+                                : "—"}
+                            </div>
                             {qty > 0 && (
                               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#ECFDF5] text-[#047857]">
                                 {t.portal.inCartLabel}: {formatQuantity(qty, p.unit)} {unitLabel(p.unit)}
                               </span>
                             )}
-                          </div>
-                          <div className="font-mono-num text-[18px] font-bold text-[#0F172A] mt-2">
-                            {p.sellingPricePaise !== null
-                              ? `${formatPaise(p.sellingPricePaise)} / ${unitLabel(p.unit)}`
-                              : "—"}
                           </div>
                         </div>
 
@@ -1119,7 +1340,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
               </div>
             </div>
 
-            <aside className="hidden lg:block lg:col-span-4 elevation-1 p-4 sticky top-[120px]">
+            <aside className="hidden lg:block lg:col-span-4 elevation-1 p-4 sticky top-[132px]">
               {cartItemsPanel}
             </aside>
           </div>
@@ -1199,6 +1420,13 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                 type="button"
                 onClick={() => {
                   setPayModalOpen(false);
+                  setUpiAppLaunched(false);
+                  setReturnedFromUpiApp(false);
+                  try {
+                    window.localStorage.removeItem(pendingUpiStorageKey);
+                  } catch {
+                    // Ignore
+                  }
                   setError(null);
                 }}
                 aria-label={t.common.close}
@@ -1276,6 +1504,7 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
               {upiQrInfo && (
                 <a
                   href={getSelectedAppHref()}
+                  onClick={handleLaunchUpiApp}
                   className="w-full min-h-[44px] px-4 rounded-[4px] border border-[#047857] text-[#047857] bg-[#ECFDF5]/60 hover:bg-[#ECFDF5] font-semibold text-[13px] inline-flex items-center justify-center gap-1.5"
                 >
                   <ExternalLink className="w-4 h-4" />
@@ -1283,6 +1512,23 @@ export function CustomerPortalClient({ customer }: { customer: CustomerPortalIde
                 </a>
               )}
             </div>
+
+            {/* Returned-from-UPI-app Verification Guidance */}
+            {(upiAppLaunched || returnedFromUpiApp) && (
+              <div
+                role="status"
+                className="p-3 rounded-[4px] bg-[#ECFDF5] border border-[#047857]/30 text-[12px] text-[#047857] space-y-1"
+              >
+                <div className="font-semibold">
+                  {returnedFromUpiApp
+                    ? `Welcome back from ${selectedUpiApp}! Enter your UPI ID & 12-digit Transaction ID (UTR) below to verify and place your order.`
+                    : `Launched ${selectedUpiApp}. Once payment completes in your app, return to this tab and submit your UPI ID & Transaction ID (UTR) below.`}
+                </div>
+                <div className="text-[#475569]">
+                  Direct P2P UPI ({upiQrInfo?.payeeUpiId || storeUpiId}) is verified using your Transaction ID (UTR) + live Store Owner confirmation.
+                </div>
+              </div>
+            )}
 
             {/* Customer's Own UPI ID + UTR Reference */}
             <div className="space-y-3 pt-1">
